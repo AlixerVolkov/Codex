@@ -1,0 +1,96 @@
+name: Build Pitchfork Streamer Safe
+on:
+  push:
+    branches:
+      - pitchfork-streamer-safe-20261128
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Signed experimental APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout isolated patch branch
+        uses: actions/checkout@v4
+        with:
+          path: patches
+
+      - name: Checkout official PitchforkLauncher release
+        uses: actions/checkout@v4
+        with:
+          repository: yoramvandevelde/pitchforklauncher
+          ref: 2026.10.14
+          path: launcher
+
+      - name: Apply reviewed Streamer-safe changes
+        shell: bash
+        run: |
+          cd launcher
+          git apply --check ../patches/pitchfork-streamer/PitchforkLauncher-Streamer-safe-v1.patch
+          git apply ../patches/pitchfork-streamer/PitchforkLauncher-Streamer-safe-v1.patch
+          grep -q 'io.sifft.pitchforklauncher.streamer' android/app/build.gradle
+
+      - name: Install JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install pinned Flutter 3.47.7
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+
+      - name: Resolve dependencies
+        working-directory: launcher
+        run: flutter pub get
+
+      - name: Analyze source
+        working-directory: launcher
+        run: flutter analyze --fatal-infos
+
+      - name: Run Flutter tests
+        working-directory: launcher
+        run: flutter test
+
+      - name: Create disposable test signing key
+        shell: bash
+        working-directory: launcher
+        run: |
+          set -euo pipefail
+          PASSWORD="$(openssl rand -hex 20)"
+          echo "::add-mask::$PASSWORD"
+          echo "SIGNING_KEYSTORE_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          echo "SIGNING_KEY_ALIAS=pitchforkstreamer" >> "$GITHUB_ENV"
+          keytool -genkeypair -keystore android/app/upload-keystore.jks -alias pitchforkstreamer -storepass "$PASSWORD" -keypass "$PASSWORD" -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Pitchfork Streamer Test Build" -noprompt
+
+      - name: Build signed 32+64-bit release APK
+        working-directory: launcher
+        run: flutter build apk --release --build-name=2026.10.14 --build-number=20261128 --target-platform=android-arm,android-arm64
+
+      - name: Verify APK and hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=launcher/build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          SDK_APKSIGNER="$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          "$SDK_APKSIGNER" verify --print-certs "$APK"
+          sha256sum "$APK"
+          mkdir -p output
+          cp "$APK" output/PitchforkStreamer-Safe-2026.11.28.apk
+
+      - name: Attach experimental APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PitchforkStreamer-Safe-2026.11.28
+          path: output/PitchforkStreamer-Safe-2026.11.28.apk
+          if-no-files-found: error
+          retention-days: 14
