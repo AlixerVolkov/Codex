@@ -1,0 +1,33 @@
+name: Publish Pitchfork Streamer test APK
+on:
+  push:
+    branches:
+      - pitchfork-streamer-safe-20261128
+    paths:
+      - .github/workflows/publish-pitchfork-test.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve previously verified build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15272942119/zip" > /tmp/pitchfork-artifact.zip
+          unzip -p /tmp/pitchfork-artifact.zip PitchforkStreamer-Safe-2026.11.28.apk > PitchforkStreamer-Safe-2026.11.28.apk
+          echo "7d5e0ffa47d16d7b0accc86da475ac04d7c043ee79ef6b3daa145af24e440f83  PitchforkStreamer-Safe-2026.11.28.apk" | sha256sum -c
+      - name: Publish experimental prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create pitchfork-streamer-safe-test-2026.11.28 PitchforkStreamer-Safe-2026.11.28.apk --prerelease --target "$GITHUB_SHA" --title 'Pitchfork Streamer Safe — TEST ONLY' --notes 'Experimental Google TV Streamer variant. Co-installable; does not disable Google packages. SHA256: 7d5e0ffa47d16d7b0accc86da475ac04d7c043ee79ef6b3daa145af24e440f83. Preserve Google launcher and Chromecast; test before daily use.'
